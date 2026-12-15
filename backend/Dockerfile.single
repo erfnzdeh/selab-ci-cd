@@ -1,0 +1,15 @@
+# Single-stage image, kept only to compare with the multi-stage one.
+# Build from the repository root: docker build -f backend/Dockerfile.single -t selab-backend:single .
+# The context is the root because pom.xml copies ../frontend into the JAR.
+FROM eclipse-temurin:17-jdk
+WORKDIR /app
+# Everything is copied at once, so any change to any file invalidates the
+# layer below and Maven downloads every dependency again.
+COPY . .
+WORKDIR /app/backend
+# mvnw has no execute bit in the repository, so it is run through sh.
+RUN sh mvnw -B -q -DskipTests package
+EXPOSE 8080
+# The JDK, the Maven cache in /root/.m2 and the sources all stay in the image,
+# and the process runs as root.
+ENTRYPOINT ["java", "-jar", "target/selab-0.1.0.jar"]
