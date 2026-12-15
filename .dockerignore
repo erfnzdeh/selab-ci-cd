@@ -1,0 +1,25 @@
+# Build context is the repository root (pom.xml needs ../frontend).
+# Only backend sources, the Maven wrapper and frontend files are needed.
+
+# Version control and secrets
+.git
+.gitignore
+.env
+.env.*
+
+# Build output: the image builds its own JAR
+**/target
+
+# Documentation, helper scripts and Docker files themselves
+docs
+scripts
+**/*.md
+**/Dockerfile*
+docker-compose*.yml
+nginx/*.conf
+
+# IDE and OS files
+.idea
+.vscode
+**/*.iml
+**/.DS_Store
