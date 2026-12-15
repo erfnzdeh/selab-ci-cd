@@ -448,3 +448,315 @@ Maven و وابستگی‌های مخصوص آزمون را هم می‌گیرد
 کامل از کش آمد.
 
 </div>
+
+<div dir="rtl">
+
+## ۳. Docker Compose با PostgreSQL
+
+### فایل‌ها
+
+`docker-compose.yml` در ریشهٔ مخزن دو سرویس دارد (Nginx در بخش ۴ اضافه
+می‌شود):
+
+- `db` با ایمیج `postgres:16-alpine`، داده روی volume نام‌دار `db-data`،
+  فقط روی شبکهٔ `data` و **بدون `ports`**. healthcheck آن
+  `pg_isready -h 127.0.0.1` است. `-h 127.0.0.1` را عمداً گذاشتم: ایمیج
+  PostgreSQL بار اول برای ساختن پایگاه داده یک سرور موقت فقط روی سوکت یونیکس
+  بالا می‌آورد، پس بررسی روی سوکت ممکن است پیش از بالا آمدن سرور اصلی «آماده»
+  بگوید؛ بررسی روی TCP این مشکل را ندارد.
+- `backend` از همان `backend/Dockerfile` بخش ۲ ساخته می‌شود (context ریشهٔ
+  مخزن)، روی هر دو شبکهٔ `edge` و `data`، با سقف ۵۱۲ مگابایت حافظه و یک CPU
+  (`deploy.resources.limits`) و `depends_on` با `condition: service_healthy`
+  روی `db`. اتصال به پایگاه داده فقط با متغیرهای محیطی
+  `SPRING_DATASOURCE_URL`، `SPRING_DATASOURCE_USERNAME` و
+  `SPRING_DATASOURCE_PASSWORD` است که `application.yml` خودش می‌خواند؛
+  `application.yml` دست نخورده. `MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS=always`
+  جزئیات بخش `db` را در `/actuator/health` نشان می‌دهد؛ این کار اینجا بی‌خطر
+  است چون هیچ پورتی منتشر نشده و Nginx هم `/actuator` را عبور نمی‌دهد.
+- هیچ‌جا `container_name` و `name:` سطح بالا نیست تا نام پروژه از نام پوشه
+  بیاید و چند نسخه یا `--scale` با هم تداخل نداشته باشند.
+- شبکهٔ `data` با `internal: true` تعریف شده تا پایگاه داده راهی به بیرون
+  نداشته باشد.
+- رمزها در `.env` هستند که در `.gitignore` است. در فایل Compose فقط
+  `${POSTGRES_PASSWORD:?...}` آمده؛ اگر `.env` نباشد Compose با پیام روشن
+  متوقف می‌شود. `.env.example` با مقدارهایی که همان‌طور کار می‌کنند در مخزن است.
+
+### بالا آمدن به ترتیب درست
+
+</div>
+
+```
+$ cp .env.example .env
+$ docker compose up -d --build
+...
+ Container 05-docker-nginx-db-1 Started
+ Container 05-docker-nginx-db-1 Waiting
+ Container 05-docker-nginx-db-1 Healthy
+ Container 05-docker-nginx-backend-1 Starting
+ Container 05-docker-nginx-backend-1 Started
+
+$ docker compose ps
+NAME                        IMAGE                     COMMAND                  SERVICE   CREATED          STATUS                    PORTS
+05-docker-nginx-backend-1   05-docker-nginx-backend   "java -XX:MaxRAMPerc…"   backend   17 seconds ago   Up 11 seconds (healthy)   8080/tcp
+05-docker-nginx-db-1        postgres:16-alpine        "docker-entrypoint.s…"   db        17 seconds ago   Up 16 seconds (healthy)   5432/tcp
+```
+
+<div dir="rtl">
+
+بک‌اند فقط بعد از `Healthy` شدن `db` شروع شد و حدود ۸ ثانیه بعد خودش هم
+healthy شد. ستون `PORTS` فقط پورت‌های داخلی را نشان می‌دهد (`8080/tcp` و
+`5432/tcp` بدون `0.0.0.0:...`)، یعنی هنوز هیچ پورتی روی میزبان باز نیست؛ برای
+همین آزمون‌های این بخش را با `docker compose exec` از داخل کانتینرها زدم.
+
+### برنامه واقعاً روی PostgreSQL است
+
+سه شاهد مستقل. اول `/actuator/health` که بخش `db` آن PostgreSQL را نشان
+می‌دهد:
+
+</div>
+
+```
+$ docker compose exec backend curl -s localhost:8080/actuator/health
+{"components":{"db":{"details":{"database":"PostgreSQL","validationQuery":"isValid()"},"status":"UP"},"diskSpace":{...},"livenessState":{"status":"UP"},"ping":{"status":"UP"},"readinessState":{"status":"UP"},"ssl":{...}},"groups":["liveness","readiness"],"status":"UP"}
+```
+
+<div dir="rtl">
+
+(دو جزء `diskSpace` و `ssl` کوتاه شده‌اند.) دوم لاگ شروع برنامه، که در بخش ۱
+`jdbc:h2:mem:selab` بود:
+
+</div>
+
+```
+$ docker compose logs backend | grep -E "HikariPool-1|Database"
+HikariPool-1 - Starting...
+HikariPool-1 - Added connection org.postgresql.jdbc.PgConnection@60b4d934
+HikariPool-1 - Start completed.
+	Database JDBC URL [jdbc:postgresql://db:5432/selab]
+	Database dialect: PostgreSQLDialect
+	Database version: 16.16
+Started SelabApplication in 4.912 seconds (process running for 5.507)
+```
+
+<div dir="rtl">
+
+(زمان و نام کلاس از سر خطوط لاگ برداشته شده است.) سوم جدول‌هایی که Hibernate
+با `ddl-auto=update` در خود PostgreSQL ساخته:
+
+</div>
+
+```
+$ docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt"'
+           List of relations
+ Schema |     Name      | Type  | Owner 
+--------+---------------+-------+-------
+ public | announcements | table | selab
+ public | app_users     | table | selab
+ public | assignments   | table | selab
+ public | courses       | table | selab
+ public | enrollments   | table | selab
+ public | submissions   | table | selab
+(6 rows)
+```
+
+<div dir="rtl">
+
+در فرمان `psql` نام کاربر و پایگاه داده از متغیرهای خود کانتینر خوانده
+می‌شود (با تک‌کوتیشن، تا پوستهٔ میزبان آن‌ها را باز نکند)، پس رمز در هیچ فرمانی
+نیامده است.
+
+### ماندگاری داده: `down` در برابر `down -v`
+
+یک درس تازه از راه API ساختم، پشته را با `down` پایین آوردم و دوباره بالا
+آوردم، بعد همین کار را با `down -v` تکرار کردم:
+
+</div>
+
+```
+$ docker compose exec backend curl -s -X POST localhost:8080/api/courses -H 'X-Demo-User-Id: 1' -H 'Content-Type: application/json' -d '{"code":"DOCK1","title":"ماندگاری داده"}'
+{"id":6,"code":"DOCK1","title":"ماندگاری داده","instructorName":"دکتر رضایی","status":"DRAFT","enrollmentCount":0,"enrolled":false}
+$ docker compose exec backend curl -s localhost:8080/api/courses -H 'X-Demo-User-Id: 1' | (ids and codes)
+[(1, 'CS101'), (2, 'CS201'), (5, 'CS501'), (6, 'DOCK1')]
+
+$ docker compose down
+ Container 05-docker-nginx-backend-1 Removed
+ Container 05-docker-nginx-db-1 Removed
+ Network 05-docker-nginx_data Removed
+ Network 05-docker-nginx_edge Removed
+$ docker volume ls --filter name=05-docker-nginx
+DRIVER    VOLUME NAME
+local     05-docker-nginx_db-data
+$ docker compose up -d
+$ docker compose exec backend curl -s localhost:8080/api/courses -H 'X-Demo-User-Id: 1' | (ids and codes)
+[(1, 'CS101'), (2, 'CS201'), (5, 'CS501'), (6, 'DOCK1')]
+$ docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select id, code, title from courses order by id"'
+ id | code  |       title       
+----+-------+-------------------
+  1 | CS101 | مبانی برنامه‌نویسی
+  2 | CS201 | ساختمان داده‌ها
+  3 | CS301 | پایگاه داده
+  4 | CS401 | مهندسی نرم‌افزار
+  5 | CS501 | هوش مصنوعی
+  6 | DOCK1 | ماندگاری داده
+(6 rows)
+
+$ docker compose down -v
+ ...
+ Volume 05-docker-nginx_db-data Removed
+$ docker volume ls --filter name=05-docker-nginx
+DRIVER    VOLUME NAME
+$ docker compose up -d
+$ docker compose exec backend curl -s localhost:8080/api/courses -H 'X-Demo-User-Id: 1' | (ids and codes)
+[(1, 'CS101'), (2, 'CS201'), (5, 'CS501')]
+```
+
+<div dir="rtl">
+
+(خروجی `down` و `up` کوتاه شده است. در `| (ids and codes)` پاسخ JSON را با یک
+خط Python به شناسه و کد درس خلاصه کرده‌ام. `GET /api/courses` برای استاد فقط
+درس‌های خودش را برمی‌گرداند، برای همین درس‌های ۳ و ۴ که مال استاد دیگرند در
+فهرست API نیستند ولی در `psql` هستند.)
+
+`down` کانتینرها و شبکه‌ها را پاک کرد ولی volume ماند، و درس `DOCK1` بعد از
+بالا آمدن دوباره سر جایش بود. `down -v` volume را هم پاک کرد؛ PostgreSQL از
+صفر ساخته شد، Hibernate جدول‌ها را دوباره ساخت و `DemoDataSeeder` چون جدول
+کاربران خالی بود داده‌های نمونه را دوباره گذاشت، پس فقط سه درس نمونهٔ استاد ۱
+ماند. مقایسه با بخش ۱: آنجا با H2 در حافظه، **هر** راه‌اندازی دوباره همین
+اثر `down -v` را داشت چون پایگاه داده جزئی از پروسهٔ جاوا بود. حالا داده در
+پروسهٔ دیگری و روی volume است و چرخهٔ عمر آن از کانتینر بک‌اند جداست.
+
+### دسترسی به پایگاه داده از میزبان و از شبکهٔ `edge`
+
+</div>
+
+```
+$ docker compose port db 5432
+invalid IP:0
+$ nc -vz -G 3 localhost 5432
+nc: connectx to localhost port 5432 (tcp) failed: Connection refused
+$ docker inspect ... (ports of each container)
+05-docker-nginx-backend-1: 05-docker-nginx_data 05-docker-nginx_edge  ports={}
+05-docker-nginx-db-1: 05-docker-nginx_data  ports={}
+
+$ docker run --rm --network 05-docker-nginx_edge postgres:16-alpine pg_isready -h db -p 5432 -t 3
+db:5432 - no response
+```
+
+<div dir="rtl">
+
+هیچ پورتی از `db` روی میزبان منتشر نشده (`PortBindings` خالی و
+`localhost:5432` رد می‌شود). کانتینری که فقط روی شبکهٔ `edge` است (همان جایی که
+Nginx در بخش ۴ می‌نشیند) نام `db` را اصلاً نمی‌شناسد، چون DNS داخلی Docker هر
+شبکه فقط نام اعضای همان شبکه را برمی‌گرداند. بک‌اند که روی هر دو شبکه است
+`db` را به `192.168.107.2` ترجمه می‌کند.
+
+اما چون نتیجه را باید صادقانه گزارش کنم، با **IP** هم امتحان کردم و نتیجه
+آن چیزی نبود که انتظار داشتم:
+
+</div>
+
+```
+$ nc -vz -G 3 192.168.107.2 5432          # from the Mac itself
+Connection to 192.168.107.2 port 5432 [tcp/postgresql] succeeded!
+$ docker run --rm --network 05-docker-nginx_edge postgres:16-alpine pg_isready -h 192.168.107.2 -p 5432 -t 3
+192.168.107.2:5432 - accepting connections
+$ docker run --rm --network 05-docker-nginx_edge -e PGPASSWORD=wrong postgres:16-alpine psql -h 192.168.107.2 -U selab -d selab -tAc 'select 1'
+psql: error: connection to server at "192.168.107.2", port 5432 failed: FATAL:  password authentication failed for user "selab"
+```
+
+<div dir="rtl">
+
+دلیل را در خود ماشین Docker پیدا کردم. Docker قانون درستی برای شبکهٔ
+`internal` گذاشته است:
+
+</div>
+
+```
+-A DOCKER-INTERNAL ! -s 192.168.107.0/24 -o br-8f009ae566f5 -j DROP
+-A DOCKER-INTERNAL ! -d 192.168.107.0/24 -i br-8f009ae566f5 -j DROP
+```
+
+<div dir="rtl">
+
+یعنی روی یک Docker معمولی لینوکسی بسته‌ای که از شبکهٔ دیگری به `data` برود
+دور ریخته می‌شود. ولی من Docker را با OrbStack روی macOS اجرا می‌کنم و OrbStack
+برای اینکه از خود مک بشود مستقیم به IP کانتینرها وصل شد، جدول nftables
+مخصوص خودش (`table inet orbstack`، با فهرست پل‌های Docker، یک flowtable روی
+رابط‌های کانتینرها و یک پراکسی) دارد. اتصال از این مسیر به `db` می‌رسد و PostgreSQL مبدأ آن را
+`192.168.107.1` (دروازهٔ شبکهٔ `data`) می‌بیند، نه IP کانتینر `edge`؛ یعنی
+بسته اصلاً از زنجیرهٔ بالا عبور نکرده است. پس جداسازی **با نام** کامل است و
+جداسازی **با IP** روی این دستگاه به‌خاطر OrbStack دور زده می‌شود. چیزی که
+در هر حال جلوی دسترسی را می‌گیرد رمز پایگاه داده است (اتصال با رمز غلط بالا
+رد شد). روی سرور لینوکسی که پروژه در عمل آنجا اجرا می‌شود قانون
+`DOCKER-INTERNAL` کار می‌کند؛ خود میزبان لینوکسی هم البته همیشه به IP
+کانتینرها دسترسی دارد، و منظور از «میزبان دسترسی ندارد» این است که هیچ پورتی
+روی رابط‌های شبکهٔ میزبان باز نیست و از بیرون دستگاه راهی به پایگاه داده
+نیست. آزمون از داخل کانتینر واقعی Nginx را در بخش ۴ تکرار می‌کنم.
+
+### `docker inspect`: healthcheck، سقف منابع و کاربر
+
+</div>
+
+```
+$ docker inspect -f '{{json .Config.Healthcheck}}' 05-docker-nginx-backend-1
+{"Test":["CMD-SHELL","curl -fsS \"http://localhost:${SERVER_PORT:-8080}/actuator/health\" > /dev/null || exit 1"],"Interval":10000000000,"Timeout":3000000000,"StartPeriod":60000000000,"Retries":3}
+$ docker inspect -f '{{.State.Health.Status}} {{range .State.Health.Log}}{{.ExitCode}} {{end}}' 05-docker-nginx-backend-1
+healthy 0 0 0 0 0 
+$ docker inspect -f '{{json .Config.Healthcheck}}' 05-docker-nginx-db-1
+{"Test":["CMD-SHELL","pg_isready -h 127.0.0.1 -U \"${POSTGRES_USER}\" -d \"${POSTGRES_DB}\""],"Interval":5000000000,"Timeout":3000000000,"StartPeriod":20000000000,"Retries":10}
+$ docker inspect -f 'Memory={{.HostConfig.Memory}} NanoCpus={{.HostConfig.NanoCpus}}' 05-docker-nginx-backend-1
+Memory=536870912 NanoCpus=1000000000
+$ docker inspect -f 'User={{.Config.User}}' 05-docker-nginx-backend-1
+User=10001:10001
+$ docker compose exec backend id
+uid=10001(app) gid=10001(app) groups=10001(app)
+$ docker compose exec backend sh -c 'grep -E "^(Uid|Gid)" /proc/1/status; tr "\0" " " < /proc/1/cmdline'
+Uid:	10001	10001	10001	10001
+Gid:	10001	10001	10001	10001
+java -XX:MaxRAMPercentage=60.0 -XX:+ExitOnOutOfMemoryError -jar /app/app.jar 
+$ docker stats --no-stream --format "{{.Name}} {{.MemUsage}} {{.CPUPerc}}"
+05-docker-nginx-backend-1 276.7MiB / 512MiB 0.17%
+05-docker-nginx-db-1 36.89MiB / 7.816GiB 0.03%
+$ docker compose exec backend sh -c 'java -XX:MaxRAMPercentage=60.0 -XX:+PrintFlagsFinal -version | grep " MaxHeapSize"'
+   size_t MaxHeapSize                              = 322961408                                 {product} {ergonomic}
+```
+
+<div dir="rtl">
+
+۵۳۶۸۷۰۹۱۲ بایت دقیقاً ۵۱۲ مگابایت و `NanoCpus=1000000000` یعنی یک CPU؛
+`docker stats` هم سقف ۵۱۲ مگابایت را نشان می‌دهد. پروسهٔ شمارهٔ ۱ خود `java`
+است و با uid ۱۰۰۰۱ اجرا می‌شود، نه root. بیشینهٔ heap داخل همین کانتینر
+۳۲۲۹۶۱۴۰۸ بایت (حدود ۳۰۸ مگابایت، ۶۰٪ از ۵۱۲) است، همان عدد بخش ۲.
+
+### اثر healthcheck وقتی پایگاه داده از دست می‌رود
+
+چون healthcheck بک‌اند `/actuator/health` را می‌پرسد که پایگاه داده را هم
+بررسی می‌کند، `db` را متوقف کردم تا ببینم چه می‌شود:
+
+</div>
+
+```
+$ docker compose stop db
+after 10s: backend healthy (failing streak 1)
+after 20s: backend healthy (failing streak 1)
+after 30s: backend healthy (failing streak 2)
+after 40s: backend unhealthy (failing streak 3)
+$ docker compose exec backend curl -s -o /dev/null -w "%{http_code}\n" localhost:8080/actuator/health
+503
+$ docker compose exec backend curl -s localhost:8080/actuator/health/liveness
+{"status":"UP"}
+$ docker compose start db
+after 10s: backend unhealthy, db healthy
+after 20s: backend healthy, db healthy
+```
+
+<div dir="rtl">
+
+بعد از سه شکست پشت‌سرهم (حدود ۴۰ ثانیه) بک‌اند `unhealthy` شد، در حالی که
+پروسهٔ جاوا سالم است و `/actuator/health/liveness` هنوز `UP` می‌گوید؛ با
+برگشتن پایگاه داده خودش دوباره healthy شد. Compose کانتینر unhealthy را
+دوباره راه‌اندازی نمی‌کند، پس اینجا ضرری ندارد؛ ولی در سامانه‌ای که روی
+unhealthy کانتینر را عوض می‌کند همین رفتار مشکل‌ساز است. این را در پاسخ
+پرسش تحلیلی سوم بخش ۶ بیشتر توضیح می‌دهم.
+
+</div>
