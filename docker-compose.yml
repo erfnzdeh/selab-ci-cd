@@ -1,0 +1,65 @@
+# Whole stack: docker compose up -d --build (after cp .env.example .env).
+# No container_name and no top-level name, so the project, its containers and
+# its volume take the folder's name and a second clone doesn't collide.
+# Nothing is published to the host yet: Nginx will be the only entry point.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      # From .env; ":?" stops Compose with a clear error if a value is missing.
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      # Named volume: survives "down", removed only by "down -v".
+      - db-data:/var/lib/postgresql/data
+    networks:
+      - data
+    # No "ports": the database is reachable only on the data network.
+    healthcheck:
+      # -h 127.0.0.1 checks the TCP listener. During first-time init the image
+      # runs a temporary server on the Unix socket only, so a socket check
+      # could report ready before the real server is up.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+  backend:
+    build:
+      # Context is the repository root: pom.xml copies ../frontend into the JAR.
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      # application.yml reads these; without them the app falls back to H2.
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      # Show the "db" part of /actuator/health. Safe here: no port is
+      # published and Nginx will not pass /actuator.
+      MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: always
+    depends_on:
+      db:
+        # Wait for the healthcheck above, not just for the container to start.
+        condition: service_healthy
+    networks:
+      - edge # Nginx will reach the backend here
+      - data # the backend reaches the database here
+    deploy:
+      resources:
+        limits:
+          # The JVM sizes its heap from this limit (MaxRAMPercentage=60).
+          memory: 512M
+          cpus: "1.0"
+    # The healthcheck itself is in backend/Dockerfile (curl on /actuator/health).
+
+networks:
+  edge: {}
+  data:
+    # No route out of this network: the database needs no internet access.
+    internal: true
+
+volumes:
+  db-data: {}
