@@ -53,10 +53,10 @@ start_and_check() {
   if [ -z "$previous" ]; then
     # Several instances starting together on an empty database race to create
     # the tables and the demo data, and one of them crashes. One goes first.
-    compose "$1" up -d --scale backend=1 backend || return 1
+    compose "$1" up -d --quiet-pull --scale backend=1 backend || return 1
     compose "$1" ps -q backend | python3 deploy/smoke.py ready --replicas 1 --timeout "$READY_TIMEOUT" || return 1
   fi
-  compose "$1" up -d backend || return 1
+  compose "$1" up -d --quiet-pull backend || return 1
   compose "$1" ps -q backend | python3 deploy/smoke.py ready --replicas "$replicas" --timeout "$READY_TIMEOUT" || return 1
   compose "$1" up -d --no-deps nginx || return 1
   python3 deploy/smoke.py check "http://localhost:$port" --version "$(version_in "$1")" \
