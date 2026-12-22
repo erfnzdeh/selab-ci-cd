@@ -28,6 +28,11 @@ WORKDIR /app
 COPY --from=build /src/backend/target/selab-0.1.0.jar app.jar
 USER 10001:10001
 
+# The commit this image is built from, shown by /api/whoami. After the COPY,
+# so a new commit alone does not throw away the layers above.
+ARG APP_VERSION=dev
+ENV APP_VERSION=${APP_VERSION}
+
 EXPOSE 8080
 
 # Healthy only when Spring says UP (actuator checks the database too).
