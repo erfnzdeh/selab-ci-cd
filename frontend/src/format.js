@@ -29,7 +29,7 @@ export function versionLabel(version) {
 }
 
 export function gradeLabel(grade, letter) {
-  if (grade == null) {
+  if (grade === null || grade === undefined) {
     return 'نمره‌داده‌نشده';
   }
   return letter ? `${grade} (${letter})` : String(grade);
