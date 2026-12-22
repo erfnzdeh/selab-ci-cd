@@ -35,3 +35,7 @@ Thumbs.db
 
 # Environment overrides
 .env
+
+# Deployment state and measurements
+deploy/state/
+__pycache__/

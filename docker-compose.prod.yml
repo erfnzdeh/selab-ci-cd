@@ -1,0 +1,74 @@
+# Production stack: only published images, no "build", no source code needed.
+# deploy/deploy.sh runs it, but it also works by hand:
+#   cp .env.example .env     (set APP_VERSION and the password)
+#   docker compose -f docker-compose.prod.yml up -d
+# Networks, limits and healthchecks are the ones of docker-compose.yml.
+
+name: selab-prod
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      # Named volume: the data outlives every deployment and rollback.
+      - db-data:/var/lib/postgresql/data
+    networks:
+      - data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+  backend:
+    # The version is a commit SHA, never "latest": a tag that moves can't say
+    # what is running or what to go back to.
+    image: ${IMAGE_PREFIX:-ghcr.io/erfnzdeh/selab-ci-cd}-backend:${APP_VERSION:?set APP_VERSION to a commit SHA}
+    # The published images are amd64; on an ARM machine Docker emulates them.
+    platform: ${IMAGE_PLATFORM:-linux/amd64}
+    restart: unless-stopped
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${DB_HOST:-db}:5432/${POSTGRES_DB}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: always
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - edge
+      - data
+    deploy:
+      replicas: ${BACKEND_REPLICAS:-3}
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
+    # The healthcheck (curl on /actuator/health) is part of the image.
+
+  nginx:
+    image: ${IMAGE_PREFIX:-ghcr.io/erfnzdeh/selab-ci-cd}-nginx:${APP_VERSION}
+    platform: ${IMAGE_PLATFORM:-linux/amd64}
+    restart: unless-stopped
+    ports:
+      # The only published port of the system.
+      - "${HTTP_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - edge
+
+networks:
+  edge: {}
+  data:
+    internal: true
+
+volumes:
+  db-data: {}
