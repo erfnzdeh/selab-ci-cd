@@ -23,6 +23,11 @@ export function roleLabel(role) {
   return role === 'INSTRUCTOR' ? 'استاد' : 'دانشجو';
 }
 
+// A commit SHA in the short form Git shows; other names stay as they are.
+export function versionLabel(version) {
+  return /^[0-9a-f]{40}$/.test(version) ? version.slice(0, 7) : version;
+}
+
 export function gradeLabel(grade, letter) {
   if (grade === null || grade === undefined) {
     return 'نمره‌داده‌نشده';

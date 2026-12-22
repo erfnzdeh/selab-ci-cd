@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { courseStatusLabel, formatDateTime, gradeLabel, roleLabel } from '../../frontend/src/format.js';
+import { courseStatusLabel, formatDateTime, gradeLabel, roleLabel, versionLabel } from '../../frontend/src/format.js';
 
 describe('gradeLabel', () => {
   it('shows zero as a grade, not as "not graded"', () => {
@@ -24,6 +24,11 @@ describe('formatDateTime', () => {
   it('gives the same placeholder for a missing and an invalid date', () => {
     expect(formatDateTime('not a date')).toBe(formatDateTime(null));
   });
+});
+
+it('shortens a commit SHA and leaves other version names alone', () => {
+  expect(versionLabel('a1b2c3d4e5f60718293a4b5c6d7e8f9012345678')).toBe('a1b2c3d');
+  expect(versionLabel('dev')).toBe('dev');
 });
 
 it('translates statuses and roles', () => {

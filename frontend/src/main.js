@@ -1,6 +1,7 @@
 import { loadUsers, getUsers, getCurrentUser, selectUser, isStudent } from './state.js';
 import { el, messageBox } from './dom.js';
-import { roleLabel } from './format.js';
+import { api } from './api.js';
+import { roleLabel, versionLabel } from './format.js';
 import { renderCourses } from './views/courses.js';
 import { renderCourse } from './views/course.js';
 import { renderAssignment } from './views/assignment.js';
@@ -85,7 +86,17 @@ async function renderRoute() {
   }
 }
 
+async function showVersion() {
+  try {
+    const { version } = await api.whoami();
+    document.getElementById('app-version').textContent = versionLabel(version);
+  } catch (error) {
+    // The page works without it.
+  }
+}
+
 async function boot() {
+  showVersion();
   try {
     await loadUsers();
   } catch (error) {

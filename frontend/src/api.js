@@ -58,6 +58,7 @@ async function request(path, options = {}) {
 }
 
 export const api = {
+  whoami: () => request('/whoami'),
   users: () => request('/users'),
   courses: () => request('/courses'),
   course: (courseId) => request(`/courses/${courseId}`),
