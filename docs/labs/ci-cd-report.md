@@ -377,7 +377,7 @@ instance، دوازده درخواست از راه Nginx که همه باید ن
 Nginx عوض شد. نسخهٔ بعدی هم عدد نزدیکی داد: ۲۳٫۲ ثانیه
 ([اجرا](https://github.com/erfnzdeh/selab-ci-cd/actions/runs/51118342280)).
 
-اسکریپت و نتیجهٔ خام در `docs/labs/data/` نگه داشته شده‌اند تا در آزمایش Kubernetes با
+اسکریپت (`deploy/downtime.py`) و نتیجهٔ خام (`docs/labs/data/downtime-v1-to-v2.csv`) نگه داشته شده‌اند تا در آزمایش Kubernetes با
 Rolling Update مقایسه شوند.
 
 ### استقرار ناموفق و بازگشت خودکار
@@ -711,9 +711,28 @@ CDN نگه می‌دارم و یک API جدا می‌سازم، مثل بک‌ا
 ## ۸. اجرا روی سیستم تمیز، خطاهای واقعی و استفاده از هوش مصنوعی
 
 **اجرا بدون کد منبع.** فرمان‌ها در README، بخش «CI/CD و اجرا از imageهای منتشرشده» است؛
-فقط Docker لازم است. هر دو بستهٔ GHCR عمومی‌اند و ورود نمی‌خواهند. ماشین
-GitHub در کار `deploy` دقیقاً همین وضعیت را دارد: هر بار خالی است، کد منبع ندارد و سیستم را
-فقط از imageهای منتشرشده بالا می‌آورد.
+فقط Docker لازم است. هر دو بستهٔ GHCR عمومی‌اند و ورود نمی‌خواهند. روی دستگاه خودم در
+پوشه‌ای خالی امتحان کردم که فقط `docker-compose.prod.yml` و `.env` داشت. اول با یک بک‌اند و
+بعد با سه بک‌اند بالا آمد (`latest` هنگام شروع دانلود، کامیت `b1bfc92` بود):
+
+</div>
+
+```
+$ docker compose -f docker-compose.prod.yml ps
+SERVICE   STATUS                        IMAGE
+backend   Up 2 minutes (healthy)        ghcr.io/erfnzdeh/selab-ci-cd-backend:latest
+backend   Up 22 seconds (healthy)       ghcr.io/erfnzdeh/selab-ci-cd-backend:latest
+backend   Up 22 seconds (healthy)       ghcr.io/erfnzdeh/selab-ci-cd-backend:latest
+db        Up 2 minutes (healthy)        postgres:16-alpine
+nginx     Up About a minute (healthy)   ghcr.io/erfnzdeh/selab-ci-cd-nginx:latest
+
+$ for i in $(seq 9); do curl -s http://localhost:8080/api/whoami; echo; sleep 0.15; done | sort | uniq -c
+   3 {"instance":"5090f8b8bef7","version":"b1bfc921160b135c3468b27354f8624c55c2cb1b","delayMs":0}
+   3 {"instance":"9f03665da829","version":"b1bfc921160b135c3468b27354f8624c55c2cb1b","delayMs":0}
+   3 {"instance":"d1063acfb6c2","version":"b1bfc921160b135c3468b27354f8624c55c2cb1b","delayMs":0}
+```
+
+<div dir="rtl">
 
 **اجرای بررسی‌ها روی دستگاه خود:**
 
