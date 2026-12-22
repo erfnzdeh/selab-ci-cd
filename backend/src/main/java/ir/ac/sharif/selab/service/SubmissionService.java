@@ -124,6 +124,21 @@ public class SubmissionService {
         return toDto(submission);
     }
 
+    // A student can take back their own answer until it is graded.
+    @Transactional
+    public void withdraw(Long submissionId, Long studentId) {
+        AppUser student = demoUsers.requireStudent(studentId);
+        Submission submission = submissions.findById(submissionId)
+                .orElseThrow(() -> new NotFoundException("پاسخ یافت نشد"));
+        if (!submission.getStudent().getId().equals(student.getId())) {
+            throw new ForbiddenException("این پاسخ متعلق به شما نیست");
+        }
+        if (submission.getGrade() != null) {
+            throw new ConflictException("پاسخ نمره‌دار قابل حذف نیست");
+        }
+        submissions.delete(submission);
+    }
+
     @Transactional(readOnly = true)
     public List<SubmissionDto> mySubmissions(Long studentId) {
         AppUser student = demoUsers.requireStudent(studentId);

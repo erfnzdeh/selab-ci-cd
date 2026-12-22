@@ -78,6 +78,7 @@ export const api = {
     request(`/assignments/${assignmentId}/submissions`, { method: 'POST', body: payload }),
   gradeSubmission: (submissionId, payload) =>
     request(`/submissions/${submissionId}/grade`, { method: 'PATCH', body: payload }),
+  deleteSubmission: (submissionId) => request(`/submissions/${submissionId}`, { method: 'DELETE' }),
   mySubmissions: () => request('/me/submissions'),
   reports: () => request('/reports/overview'),
 };

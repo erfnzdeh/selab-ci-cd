@@ -53,13 +53,33 @@ function studentSubmissionSection(assignment, submissions, refresh) {
     }
   });
 
+  const remove = submission && !hasLockedGrade
+    ? el('button', { className: 'button secondary', type: 'button', text: 'حذف پاسخ' })
+    : null;
+  if (remove) {
+    remove.addEventListener('click', async () => {
+      if (!window.confirm('پاسخ شما حذف شود؟')) {
+        return;
+      }
+      remove.disabled = true;
+      try {
+        await api.deleteSubmission(submission.id);
+        refresh();
+      } catch (error) {
+        remove.disabled = false;
+        feedback.replaceChildren(messageBox(error.message, 'error'));
+      }
+    });
+  }
+
   const existing = submission
     ? el('article', { className: 'panel' },
       el('h3', { text: 'پاسخ فعلی شما' }),
       answerCell(submission),
       el('p', { className: 'muted', text: `زمان ارسال: ${formatDateTime(submission.submittedAt)}` }),
       el('p', { className: 'muted', text: `نمره: ${gradeLabel(submission.grade, submission.letter)}` }),
-      submission.feedback ? el('p', { text: `بازخورد استاد: ${submission.feedback}` }) : null)
+      submission.feedback ? el('p', { text: `بازخورد استاد: ${submission.feedback}` }) : null,
+      remove)
     : null;
 
   const formSection = hasLockedGrade
