@@ -1,0 +1,113 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [experiment/ci-cd]
+  pull_request:
+    branches: [experiment/ci-cd]
+
+# The default for every job: read the code, nothing else.
+permissions:
+  contents: read
+
+jobs:
+  # lint, test-backend and test-frontend don't need each other: they run in
+  # parallel on separate runners.
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: maven
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Checkstyle (backend)
+        working-directory: backend
+        run: sh mvnw -B -ntp checkstyle:check
+      - name: ESLint (frontend)
+        # Runs even if Checkstyle failed, so one run shows every lint error.
+        if: ${{ !cancelled() }}
+        run: |
+          npm ci --no-audit --no-fund
+          npm run lint
+
+  test-backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          # A throwaway database that lives as long as this job. Not a secret.
+          POSTGRES_DB: selab_test
+          POSTGRES_USER: selab
+          POSTGRES_PASSWORD: throwaway-test-only
+        ports: ["5432:5432"]
+        # The steps start only after this check passes.
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U selab -d selab_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: maven
+      - name: Unit and regression tests (H2)
+        working-directory: backend
+        run: sh mvnw -B -ntp test
+      - name: BDD, TDD and coverage profiles of the base project (H2)
+        working-directory: backend
+        run: |
+          for profile in bdd tdd coverage; do
+            sh mvnw -B -ntp -P"$profile" test
+          done
+      - name: Integration tests (PostgreSQL)
+        working-directory: backend
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/selab_test
+          SPRING_DATASOURCE_USERNAME: selab
+          SPRING_DATASOURCE_PASSWORD: throwaway-test-only
+        run: sh mvnw -B -ntp -Pintegration test
+
+  test-frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Unit tests
+        run: npm run test:unit
+      - name: Start the real stack (PostgreSQL, backend, Nginx)
+        run: |
+          cp .env.example .env
+          docker compose up -d --build --wait --wait-timeout 180
+          docker compose ps
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: End-to-end test
+        run: npm run test:e2e
+      - name: Container logs
+        if: failure()
+        run: docker compose logs --tail 200
+      - name: Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: playwright-report
+          retention-days: 90
+          if-no-files-found: ignore
