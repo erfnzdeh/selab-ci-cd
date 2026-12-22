@@ -1,5 +1,7 @@
 # سامانه مدیریت درس و تکلیف
 
+[![CI/CD](https://github.com/erfnzdeh/selab-ci-cd/actions/workflows/ci.yml/badge.svg?branch=experiment/ci-cd)](https://github.com/erfnzdeh/selab-ci-cd/actions/workflows/ci.yml)
+
 پروژه پایه آزمایشگاه مهندسی نرم‌افزار دانشگاه شریف: یک سامانه کوچک مدیریت درس و
 تکلیف با رابط کاربری فارسی و راست‌به‌چپ، API مبتنی بر Spring Boot و پایگاه داده
 جاسازی‌شده H2.
@@ -268,6 +270,40 @@ scripts/stop.sh
 5. دوباره با استاد وارد شوید، پاسخ را ببینید و نمره و بازخورد ثبت کنید.
 6. با دانشجو وارد شوید و نمره و بازخورد را در صفحه «نمرات من» ببینید.
 7. صفحه «گزارش‌ها» را برای تعداد ثبت‌نام و درصد پاسخ‌گویی بررسی کنید.
+
+## CI/CD و اجرا از imageهای منتشرشده
+
+روی شاخهٔ `experiment/ci-cd`، فایل `.github/workflows/ci.yml` هر push و Pull Request
+را بررسی می‌کند و فقط برای push دو image را در GHCR منتشر و مستقر می‌کند. شرح کامل
+در `docs/labs/ci-cd-report.md` است.
+
+برای اجرا از imageهای منتشرشده کد منبع لازم نیست؛ فقط Docker و دو چیز از این مخزن:
+
+```
+mkdir selab && cd selab
+base=https://raw.githubusercontent.com/erfnzdeh/selab-ci-cd/experiment/ci-cd
+curl -sSLO $base/docker-compose.prod.yml
+curl -sSL $base/.env.example | sed '/^POSTGRES_PASSWORD=/d' > .env
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" >> .env
+echo "APP_VERSION=latest" >> .env
+docker compose -f docker-compose.prod.yml up -d --scale backend=1 --wait
+docker compose -f docker-compose.prod.yml up -d --wait
+curl http://localhost:8080/api/whoami
+```
+
+بار اول یک instance تنها بالا می‌آید تا جدول‌ها و دادهٔ نمونه را بسازد؛ سه instance
+هم‌زمان روی پایگاه دادهٔ خالی با هم تداخل می‌کنند. `latest` فقط برای امتحان کردن
+است؛ پایپ‌لاین همیشه شناسهٔ کامل کامیت را در `APP_VERSION` می‌گذارد.
+
+بررسی‌های محلی همان بررسی‌های پایپ‌لاین‌اند:
+
+```
+npm ci && npm run lint && npm run test:unit
+cd backend && ./mvnw checkstyle:check && ./mvnw test
+```
+
+تست سراسری (`npm run test:e2e`) و تست یکپارچگی (`./mvnw -Pintegration test`) به
+سیستم روشن و PostgreSQL نیاز دارند؛ گزارش می‌گوید چطور اجرا می‌شوند.
 
 ## قواعد آزمایش‌ها
 

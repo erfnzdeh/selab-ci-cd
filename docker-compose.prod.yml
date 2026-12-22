@@ -27,8 +27,8 @@ services:
       start_period: 20s
 
   backend:
-    # The version is a commit SHA, never "latest": a tag that moves can't say
-    # what is running or what to go back to.
+    # The pipeline always gives a commit SHA, never "latest": a tag that moves
+    # can't say what is running or what to go back to.
     image: ${IMAGE_PREFIX:-ghcr.io/erfnzdeh/selab-ci-cd}-backend:${APP_VERSION:?set APP_VERSION to a commit SHA}
     # The published images are amd64; on an ARM machine Docker emulates them.
     platform: ${IMAGE_PLATFORM:-linux/amd64}
