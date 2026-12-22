@@ -1,0 +1,43 @@
+name: Build cache benchmark
+
+# Same commit, same machine, one build right after the other: once with no
+# cache at all, once with the cache the CI pipeline saved. Every build gets a
+# fresh Buildx builder, so nothing is left over from the build before.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        repeat: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      # Gives the shell steps below access to the Actions cache.
+      - uses: crazy-max/ghaction-github-runtime@v4
+      - name: Build without and with cache
+        run: |
+          build() { # build NAME DOCKERFILE CACHE-ARGS...
+            local name=$1 file=$2; shift 2
+            docker buildx create --name bench --use > /dev/null
+            docker buildx inspect --bootstrap > /dev/null
+            local start; start=$(date +%s.%N)
+            docker buildx build --progress plain -f "$file" --build-arg APP_VERSION="$GITHUB_SHA" \
+              --output type=docker,dest=/dev/null "$@" . > "$name.log" 2>&1
+            echo "$(date +%s.%N) - $start" | bc
+            docker buildx rm bench > /dev/null
+          }
+          echo "| Image | No cache | With cache | Change | Cached steps |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          for image in backend nginx; do
+            cold=$(build "$image-cold" "$image/Dockerfile" --no-cache)
+            warm=$(build "$image-warm" "$image/Dockerfile" --cache-from "type=gha,scope=$image")
+            cached=$(grep -c ' CACHED$' "$image-warm.log" || true)
+            awk -v i="$image" -v c="$cold" -v w="$warm" -v n="$cached" 'BEGIN {
+              printf "| %s | %.1f s | %.1f s | %+.0f%% | %d |\n", i, c, w, 100 * (w - c) / c, n }' | tee -a "$GITHUB_STEP_SUMMARY"
+          done

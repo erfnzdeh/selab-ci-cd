@@ -96,9 +96,9 @@ jobs:
           cp .env.example .env
           docker compose up -d --build --wait --wait-timeout 180
           docker compose ps
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
       - name: End-to-end test
+        env:
+          PW_CHANNEL: chrome # already installed on the runner
         run: npm run test:e2e
       - name: Container logs
         if: failure()
@@ -111,3 +111,187 @@ jobs:
           path: playwright-report
           retention-days: 90
           if-no-files-found: ignore
+
+  # Builds both images once. Everything after this job uses these two files.
+  build:
+    needs: [lint, test-backend, test-frontend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      checksums: ${{ steps.checksums.outputs.list }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - run: mkdir -p images
+      - name: Build the backend image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: backend/Dockerfile
+          build-args: APP_VERSION=${{ github.sha }}
+          tags: ghcr.io/${{ github.repository }}-backend:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          outputs: type=docker,dest=images/backend.tar
+          cache-from: type=gha,scope=backend
+          # mode=max also keeps the layers of the build stage (Maven).
+          cache-to: type=gha,scope=backend,mode=max
+      - name: Build the Nginx and frontend image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: nginx/Dockerfile
+          tags: ghcr.io/${{ github.repository }}-nginx:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          outputs: type=docker,dest=images/nginx.tar
+          cache-from: type=gha,scope=nginx
+          cache-to: type=gha,scope=nginx,mode=max
+      - name: Checksums of the image files
+        id: checksums
+        working-directory: images
+        run: |
+          ls -lh
+          { echo 'list<<EOF'; sha256sum backend.tar nginx.tar; echo EOF; } | tee -a "$GITHUB_OUTPUT"
+      # build and push run on different machines: the images travel as files.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: images
+          path: images/*.tar
+          retention-days: 1
+          compression-level: 1
+
+  push:
+    needs: build
+    # Pull requests stop after build: only a push to this branch publishes.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/experiment/ci-cd'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write # the only job that can write to the registry
+    env:
+      IMAGE_PREFIX: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: images
+          path: images
+      - name: Check that these are the files of the build job
+        working-directory: images
+        env:
+          CHECKSUMS: ${{ needs.build.outputs.checksums }}
+        run: echo "$CHECKSUMS" | sha256sum -c -
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish with the commit SHA and latest
+        run: |
+          echo "| Image | Tags | Digest |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          for name in backend nginx; do
+            image="$IMAGE_PREFIX-$name"
+            docker load -i "images/$name.tar"
+            docker tag "$image:$GITHUB_SHA" "$image:latest"
+            docker push "$image:$GITHUB_SHA"
+            docker push "$image:latest"
+            digest=$(docker buildx imagetools inspect "$image:latest" --format '{{.Manifest.Digest}}')
+            echo "| \`$image\` | \`$GITHUB_SHA\`, \`latest\` | \`$digest\` |" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+  deploy:
+    needs: push
+    if: github.event_name == 'push' && github.ref == 'refs/heads/experiment/ci-cd'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # GitHub records every deployment to this environment as success or failure.
+    environment: production
+    # One deployment at a time. A running one is never cancelled by a newer
+    # commit; the newer one waits.
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+      deployments: read
+    env:
+      POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+    steps:
+      # Only the deployment files: there is no source code on this machine.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            /deploy/
+            /docker-compose.prod.yml
+          sparse-checkout-cone-mode: false
+      - run: ls -A . deploy
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Find the last healthy version
+        id: last
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The newest deployment of another commit that ended in success.
+          gh api "repos/$GITHUB_REPOSITORY/deployments?environment=production&per_page=100" \
+            --jq '.[] | "\(.id) \(.sha)"' > deployments.txt
+          version=
+          while read -r id sha; do
+            [ "$sha" = "$GITHUB_SHA" ] && continue
+            succeeded=$(gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses" --jq 'any(.[]; .state == "success")')
+            if [ "$succeeded" = true ]; then
+              version=$sha
+              break
+            fi
+          done < deployments.txt
+          echo "Last healthy version: ${version:-none}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # A GitHub runner starts empty, so the running system is set up again
+      # first: the last healthy version, with the normal settings.
+      - name: Bring up the last healthy version
+        if: steps.last.outputs.version != ''
+        env:
+          VERSION: ${{ steps.last.outputs.version }}
+        run: |
+          echo "### Before: last healthy version" >> "$GITHUB_STEP_SUMMARY"
+          deploy/deploy.sh "$VERSION"
+      - name: Deploy the new version, measuring downtime
+        env:
+          PREVIOUS: ${{ steps.last.outputs.version }}
+          # Empty (so "db") except when a wrong address is set on purpose.
+          DB_HOST: ${{ vars.DB_HOST }}
+        run: |
+          echo "### This commit" >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$PREVIOUS" ]; then
+            exec deploy/deploy.sh "$GITHUB_SHA"
+          fi
+          python3 deploy/downtime.py run http://localhost:8080 --rate 5 --timeout 2 --out downtime.csv &
+          probe=$!
+          sleep 5
+          status=0
+          deploy/deploy.sh "$GITHUB_SHA" || status=$?
+          sleep 5
+          kill -TERM "$probe"
+          wait "$probe"
+          python3 deploy/downtime.py report downtime.csv | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Who answers now
+        if: always()
+        run: |
+          curl -sS http://localhost:8080/api/whoami; echo
+          docker ps --format 'table {{.Image}}\t{{.Status}}\t{{.Ports}}'
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: downtime
+          path: downtime.csv
+          retention-days: 90
+          if-no-files-found: ignore
+          overwrite: true
