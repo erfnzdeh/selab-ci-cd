@@ -3,6 +3,11 @@ target/
 dependency-reduced-pom.xml
 build.log
 
+# Frontend test tools
+node_modules/
+playwright-report/
+test-results/
+
 # Runtime artifacts
 .run/
 *.log

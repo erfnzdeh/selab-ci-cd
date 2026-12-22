@@ -17,6 +17,17 @@ scripts
 **/Dockerfile*
 docker-compose*.yml
 
+# Frontend test tools, deployment files and CI
+node_modules
+frontend-tests
+package.json
+package-lock.json
+*.config.js
+playwright-report
+test-results
+deploy
+.github
+
 # IDE and OS files
 .idea
 .vscode

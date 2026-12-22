@@ -1,0 +1,19 @@
+{
+  "name": "selab-frontend-tests",
+  "private": true,
+  "type": "module",
+  "description": "Lint and tests of the frontend. The frontend itself has no build step and no dependencies.",
+  "scripts": {
+    "lint": "eslint .",
+    "test:unit": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "jsdom": "^31.3.0",
+    "vitest": "^5.1.2"
+  }
+}

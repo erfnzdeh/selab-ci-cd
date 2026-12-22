@@ -91,7 +91,6 @@ function assignmentForm(courseId, refresh) {
 }
 
 function assignmentList(course, assignments, refresh) {
-  const user = getCurrentUser();
   const instructor = isInstructor();
 
   if (assignments.length === 0) {
