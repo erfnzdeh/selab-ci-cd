@@ -1,7 +1,7 @@
 # Whole stack: docker compose up -d --build (after cp .env.example .env).
 # No container_name and no top-level name, so the project, its containers and
 # its volume take the folder's name and a second clone doesn't collide.
-# Nothing is published to the host yet: Nginx will be the only entry point.
+# Only Nginx publishes a port: it is the single entry point.
 
 services:
   db:
@@ -54,6 +54,20 @@ services:
           memory: 512M
           cpus: "1.0"
     # The healthcheck itself is in backend/Dockerfile (curl on /actuator/health).
+
+  nginx:
+    build:
+      # Root context: the image copies frontend/ and nginx/nginx.conf.
+      context: .
+      dockerfile: nginx/Dockerfile
+    ports:
+      # The only published port. Change it in .env if 8080 is taken.
+      - "${HTTP_PORT:-8080}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - edge # not on data: Nginx has no route to the database
 
 networks:
   edge: {}
