@@ -58,7 +58,7 @@ public class CourseService {
     public CourseDto create(Long instructorId, CreateCourseRequest request) {
         AppUser instructor = demoUsers.requireInstructor(instructorId);
         String code = request.code().trim().toUpperCase();
-        if (courses.existsByCode(request.code())) {
+        if (courses.existsByCode(code)) {
             throw new ConflictException("درسی با این کد قبلاً ثبت شده است");
         }
         Course course = courses.save(new Course(code, request.title().trim(), instructor));
