@@ -23,6 +23,11 @@ jobs:
           distribution: temurin
           java-version: 17
           cache: maven
+          # A cache of its own. With the same key as test-backend, this quick
+          # job saves first, and the tests download their libraries every time.
+          cache-dependency-path: |
+            backend/pom.xml
+            backend/config/checkstyle.xml
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -91,10 +96,26 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Unit tests
         run: npm run test:unit
+      # The images of docker-compose.yml, under the names Compose gives them.
+      # They only read the cache; the build job is the one that writes it.
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: backend/Dockerfile
+          load: true
+          tags: selab-ci-cd-backend
+          cache-from: type=gha,scope=backend
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: nginx/Dockerfile
+          load: true
+          tags: selab-ci-cd-nginx
       - name: Start the real stack (PostgreSQL, backend, Nginx)
         run: |
           cp .env.example .env
-          docker compose up -d --build --wait --wait-timeout 180
+          docker compose up -d --no-build --wait --wait-timeout 180
           docker compose ps
       - name: End-to-end test
         env:
